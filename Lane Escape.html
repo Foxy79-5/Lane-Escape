@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>Lane Escape</title>
+<style>
+
+   body {
+      margin: 0;
+      background: black;
+      overflow: hidden;
+      font-family: Arial;
+    }   
+
+ canvas {
+     display: block;
+    }
+     
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<script>
+    //Basic setup
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const LANES = 3;
+    let laneHeight;
+
+    function resizeCanvas() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        laneHeight = canvas.height * 0.6 / LANES;
+    }
+
+resizeCanvas();
+window.addEventListener("resize", resizeCanvas);
+
+
+//Game variablen
+
+    let lastTime = 0;
+    let timeScale =1;
+    let gameOver = false;
+    let roadOffset = 0;
+
+    let countdown = 3;
+    let countdownTimer = 0;
+    let gameStarted = false;
+    let showStartButton = true;
+
+    let explosion = null;
+
+
+    // Bilder laden 
+    const playerImg = new Image();
+    playerImg.src = "Rennauto.png";   // dein Auto Bild
+
+    const enemyImg = new Image();
+    enemyImg.src = "Gegner.png";     // Gegner Bild
+
+    //Input
+    const keys = {};
+        window.addEventListener ("keydown", e => keys[e.key] = true);
+        window.addEventListener ("keyup", e => keys[e.key] = false);
+    
+        window.addEventListener("keydown", e =>  {
+            if (e.key === "r") resetGame();
+        });
+
+    // ===== START BUTTON KLICK =====
+    canvas.addEventListener("click", function(event) {
+        if (!showStartButton) return;
+
+        const rect = canvas.getBoundingClientRect();
+        const mouseX = event.clientX - rect.left;
+        const mouseY = event.clientY - rect.top;
+
+        const buttonWidth = 300;
+        const buttonHeight = 100;
+        const x = canvas.width / 2 - buttonWidth / 2;
+        const y = canvas.height / 2 - buttonHeight / 2;
+
+        if (
+            mouseX >= x &&
+            mouseX <= x + buttonWidth &&
+            mouseY >= y &&
+            mouseY <= y + buttonHeight
+        ) {
+            showStartButton = false;
+            countdown = 3;
+            countdownTimer = 0;
+            gameStarted = false;
+        }   
+    });
+    
+
+    //Rennauto
+    const player = {
+        x: 150,
+        lane: 1,
+        width: 120,
+        height: 80,
+        dashTime: 0,
+        dashCooldown: 0,
+        slowEnergy: 200,
+        switchLock: 0,
+
+    };
+
+    //Game state
+    let baseSpeed = 6;
+    let speed = baseSpeed;
+    let score = 0;
+    let obstacles = [];
+    let spawnTimer = 0;
+
+    //Gegner Spawn
+    function spawnObstacle() {
+        const lane = Math.floor(Math.random() * LANES);
+
+        obstacles.push({
+            x: canvas.width + 50,
+            lane,
+            width: 100,
+            height: 60
+        });
+    }
+
+     
+ // Update
+ function update(delta) {
+
+    if (showStartButton) return;
+
+    if (gameOver) return;
+
+    delta *= timeScale;
+   
+    // Countdown 
+    if (!gameStarted) {
+    countdownTimer += delta;
+
+    if (countdownTimer > 1000) {
+        countdown--;
+        countdownTimer = 0;
+    }
+
+    // Wenn Countdown unter 0 geht → erst dann starten
+    if (countdown < 0) {
+        gameStarted = true;
+    }
+
+    return;
+}
+
+   score += delta * 0.01;
+   roadOffset += speed * delta * 0.06;
+
+
+    //Spurwechsel mit Lock
+    if (player.switchLock > 0) player.switchLock -= delta;
+
+    if (player.switchLock <= 0) {
+       if ((keys["w"] || keys["ArrowUp"]) && player.lane > 0) {
+          player.lane--;
+          player.switchLock = 150; // kurz sperren
+    } else 
+    if ((keys["s"] || keys["ArrowDown"]) && player.lane < LANES - 1) {
+        player.lane++;
+        player.switchLock = 150; // kurz sperren
+    }
+ }
+
+
+    // Dash
+    if (keys[" "] && player.dashCooldown <= 0) {
+       player.dashTime = 300;
+       player.dashCooldown = 2000;
+  }  
+
+    if (player.dashTime > 0) player.dashTime -= delta;
+    if (player.dashCooldown > 0) player.dashCooldown -= delta;
+
+    //Zeitlupe
+    if (keys["Shift"] && player.slowEnergy > 0) {
+        timeScale = 0.75;
+        player.slowEnergy -= 0.1 * delta; 
+    } else {
+        timeScale = 1;
+        if (!keys["ArrowRight"] && !keys["ArrowLeft"] && !keys["Shift"]) {
+        player.slowEnergy += 0.05 * delta;
+        } // schneller regenerieren
+    }
+
+    player.slowEnergy = Math.max(0, Math.min(200, player.slowEnergy));
+
+   // ===== Geschwindigkeit mit automatischer Rückkehr =====
+
+   const accelRate = 0.01 * delta;
+   const returnRate = 0.004 * delta;
+   const accelCost = 0.05 * delta;
+
+   let accelerating = false;
+
+   // Schneller
+   if (keys[" "] || keys["ArrowRight"] && player.slowEnergy > 0) {
+       speed += accelRate;
+       player.slowEnergy -= accelCost;
+       accelerating = true;
+    }
+
+   // Langsamer
+   if (keys["Shift"] || keys["ArrowLeft"] && player.slowEnergy > 0) {
+       speed -= accelRate;
+       player.slowEnergy -= accelCost;
+       accelerating = true;
+    }
+
+   // Wenn keine Taste gedrückt → zurück zur Basisgeschwindigkeit
+   if (!accelerating) {
+
+       if (speed > baseSpeed) {
+           speed -= returnRate;
+           if (speed < baseSpeed) speed = baseSpeed;
+        } 
+        else if (speed < baseSpeed) {
+                 speed += returnRate;
+                 if (speed > baseSpeed) speed = baseSpeed;
+        }
+}
+
+// Begrenzung
+speed = Math.max(3, Math.min(15, speed));
+
+
+    // Hindernisse Spawning
+    spawnTimer += delta;
+    if (spawnTimer > 1000 - speed * 25) {
+        spawnObstacle();
+        spawnTimer = 0;
+    }
+
+    //Bewegung
+    obstacles.forEach(o => {
+        o.x -= speed * delta * 0.05;
+    });
+
+    obstacles = obstacles.filter(o => o.x > -100);
+
+    checkCollision();
+
+ }
+
+//Collision
+function checkCollision() {
+    const roadTop = (canvas.height - canvas.height * 0.6)/2;
+    const py =  roadTop + player.lane * laneHeight + laneHeight / 2;
+
+    for (let o of obstacles) {
+        if (o.lane !== player.lane) continue;
+
+        if (
+            player.x < o.x + o.width &&
+            player.x + player.width > o.x
+        ) {
+            if (player.dashTime <= 0) {
+                   explosion = { x: o.x, lane: o.lane, size: 20,  alpha: 1
+                   };
+                   gameOver = true;
+                }
+        }
+    }
+}
+
+//Draw
+function draw() {
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Maße berechnen
+    const roadHeight = canvas.height * 0.6;
+    const roadTop = (canvas.height - roadHeight) / 2;
+    const roadBottom = roadTop + roadHeight;
+
+    // ===== GRAS OBEN =====
+    ctx.fillStyle = "#1f8f1f";
+    ctx.fillRect(0, 0, canvas.width, roadTop);
+
+    // ===== STRASSE =====
+    ctx.fillStyle = "#333";
+    ctx.fillRect(0, roadTop, canvas.width, roadHeight);
+
+    // ===== GRAS UNTEN =====
+    ctx.fillStyle = "#1f8f1f";
+    ctx.fillRect(0, roadBottom, canvas.width, canvas.height - roadBottom);
+
+    // Linien
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 4;
+
+for (let i = 1; i < LANES; i++) {
+    const y = roadTop + i * laneHeight;
+
+    for (let x = -40; x < canvas.width; x += 80) {
+        ctx.beginPath();
+        ctx.moveTo(x - (roadOffset % 80), y);
+        ctx.lineTo(x + 40 - (roadOffset % 80), y);
+        ctx.stroke();
+    }
+}
+
+    
+
+    //Player
+    const py = roadTop + player.lane * laneHeight + laneHeight / 2;
+    ctx.drawImage(playerImg, player.x, py - player.height / 2, player.width, player.height);
+
+    //Gegner
+    obstacles.forEach(o => {
+        const oy = roadTop + o.lane * laneHeight + laneHeight / 2;
+        ctx.drawImage(enemyImg, o.x, oy - o.height / 2, o.width, o.height);
+    });
+
+    //Explosion
+    if (explosion) {
+        const ey = roadTop + explosion.lane * laneHeight + laneHeight / 2;
+        ctx.globalAlpha = explosion.alpha;
+        ctx.fillStyle = "orange";
+        ctx.beginPath();
+        ctx.arc(explosion.x, ey, explosion.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+    }
+  
+
+    // ===== START BUTTON =====
+    if (showStartButton) {
+        const w = 300;
+        const h = 100;
+        const x = canvas.width / 2 - w / 2;
+        const y = canvas.height / 2 - h / 2;
+
+        ctx.fillStyle = "black";
+        ctx.fillRect(x, y, w, h);
+
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(x, y, w, h);
+
+        ctx.fillStyle = "white";
+        ctx.font = "bold 50px Arial";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("START", canvas.width / 2, canvas.height / 2);
+
+        ctx.textAlign = "start";
+        ctx.textBaseline = "alphabetic";
+        return;
+    }
+
+    //Countdown
+    
+    if (!gameStarted) {
+
+    const text = countdown > 0 ? countdown : "GO!";
+    ctx.font = "bold 120px Arial";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    const x = canvas.width / 2;
+    const y = canvas.height / 2;
+
+    // Textbreite berechnen
+    const textWidth = ctx.measureText(text).width;
+    const padding = 30;
+
+    // Schwarzer Hintergrund (halbtransparent)
+    ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+    ctx.fillRect(
+        x - textWidth / 2 - padding,
+        y - 80,
+        textWidth + padding * 2,
+        160
+    );
+
+    // Weißer Text
+    ctx.fillStyle = "white";
+    ctx.fillText(text, x, y);
+
+    ctx.textAlign = "start";
+    ctx.textBaseline = "alphabetic";
+}
+
+
+
+    //UI
+    ctx.fillStyle = "white";
+    ctx.font = "bold 40px Arial";
+
+    ctx.fillText("Score: " + Math.floor(score), 20, 50);
+    ctx.fillText("Energy: " + Math.floor(player.slowEnergy), 20, 100);
+
+    if (gameOver) {
+        ctx.font = "bold 50px Arial";
+        ctx.fillText("Game Over", canvas.width / 2 - 150, canvas.height/2);
+    }
+
+}
+
+//Reset
+function resetGame() {
+    obstacles = [];
+    score = 0;
+    speed = baseSpeed;
+    gameOver = false;
+    explosion = null;
+    countdown = 3;
+    countdownTimer = 0;
+    gameStarted = false;
+    player.lane = 1;
+}
+
+
+//Game Loop
+function gameLoop(timestamp) {
+    const delta = timestamp - lastTime;
+    lastTime = timestamp;
+
+    update(delta);
+    draw();
+    requestAnimationFrame(gameLoop);
+}
+
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
